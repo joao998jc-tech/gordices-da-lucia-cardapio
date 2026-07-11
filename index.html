@@ -261,6 +261,13 @@
   .info-row .val{font-size:1.02rem;font-weight:700;margin-top:2px;}
   .note{font-size:0.84rem;color:var(--ink-soft);margin-top:10px;line-height:1.5;}
 
+  .admin-price-row{display:flex;align-items:center;gap:8px;padding:9px 0;border-top:1px solid var(--line);}
+  .admin-price-row:first-child{border-top:none;}
+  .admin-price-row .nm{font-size:0.85rem;flex:1;color:var(--char);}
+  .admin-price-row input{width:78px;text-align:right;border:1px solid var(--line);color:var(--char);background:var(--paper);border-radius:8px;padding:6px 8px;font-size:0.85rem;}
+  .admin-esg-btn{border:1px solid var(--line);background:var(--paper);color:var(--char);border-radius:8px;padding:6px 10px;font-size:0.76rem;font-weight:700;cursor:pointer;white-space:nowrap;}
+  .admin-esg-btn.on{background:var(--red);border-color:var(--red);color:#FFF;}
+
   .toast{
     position:fixed;left:50%;bottom:90px;transform:translateX(-50%) translateY(20px);
     background:var(--maroon);color:#FFF;padding:13px 20px;border-radius:10px;font-size:0.94rem;font-weight:600;
@@ -478,6 +485,22 @@
       <input class="field-input" id="adminPromoTitulo" placeholder="Título da promoção" oninput="salvarEstado()" style="margin-top:10px;"/>
       <input class="field-input" id="adminPromoDesc" placeholder="Descrição curta" oninput="salvarEstado()" style="margin-top:10px;"/>
 
+      <label class="field-label">Preços e disponibilidade</label>
+      <p class="note" style="margin-top:0;">Altere o preço ou marque como esgotado qualquer item do cardápio.</p>
+      <div id="adminPrecosList"></div>
+
+      <label class="field-label">Nova categoria</label>
+      <input class="field-input" id="adminNovaCatIcon" placeholder="Emoji (ex: 🍰)" style="margin-bottom:8px;"/>
+      <input class="field-input" id="adminNovaCatNome" placeholder="Nome da categoria (ex: Sobremesas)"/>
+      <button type="button" class="btn-secondary" onclick="adminAdicionarCategoria()">➕ Criar categoria</button>
+
+      <label class="field-label">Novo produto</label>
+      <select class="field-input" id="adminNovoProdCat"></select>
+      <input class="field-input" id="adminNovoProdNome" placeholder="Nome do produto" style="margin-top:8px;"/>
+      <input class="field-input" id="adminNovoProdDesc" placeholder="Descrição (opcional)" style="margin-top:8px;"/>
+      <input class="field-input" id="adminNovoProdPreco" type="number" step="0.01" min="0" placeholder="Preço (R$)" style="margin-top:8px;"/>
+      <button type="button" class="btn-secondary" onclick="adminAdicionarProduto()">➕ Adicionar produto</button>
+
       <button type="button" class="btn-secondary" onclick="sairAdmin()">Sair do modo lojista</button>
     </div>
   </div>
@@ -523,12 +546,26 @@ let _estado = {
   promoDesc: ""
 };
 
+// preços/esgotados por item, categorias e produtos criados pela lojista
+let _precosCustom = {};
+let _esgotadosCustom = [];
+let _categoriasCustom = [];
+let _itensCustomPorCategoria = {};
+
 function carregarEstado(){
   try{ _estado = Object.assign(_estado, JSON.parse(localStorage.getItem("gordices_estado") || "{}")); }catch(e){}
+  try{ _precosCustom = JSON.parse(localStorage.getItem("gordices_precos") || "{}"); }catch(e){}
+  try{ _esgotadosCustom = JSON.parse(localStorage.getItem("gordices_esgotados") || "[]"); }catch(e){}
+  try{ _categoriasCustom = JSON.parse(localStorage.getItem("gordices_categoriasCustom") || "[]"); }catch(e){}
+  try{ _itensCustomPorCategoria = JSON.parse(localStorage.getItem("gordices_itensCustom") || "{}"); }catch(e){}
 }
 
 function persistirEstadoLocal(){
   localStorage.setItem("gordices_estado", JSON.stringify(_estado));
+  localStorage.setItem("gordices_precos", JSON.stringify(_precosCustom));
+  localStorage.setItem("gordices_esgotados", JSON.stringify(_esgotadosCustom));
+  localStorage.setItem("gordices_categoriasCustom", JSON.stringify(_categoriasCustom));
+  localStorage.setItem("gordices_itensCustom", JSON.stringify(_itensCustomPorCategoria));
 }
 
 function salvarEstado(){
@@ -536,20 +573,45 @@ function salvarEstado(){
   _estado.taxaEntrega = parseFloat(document.getElementById("adminTaxaEntrega").value) || 0;
   _estado.promoTitulo = document.getElementById("adminPromoTitulo").value;
   _estado.promoDesc = document.getElementById("adminPromoDesc").value;
+  salvarTudo();
+}
+
+function salvarTudo(){
   persistirEstadoLocal();
   if(_fbOk && dbEstadoRef){
-    try{ dbEstadoRef.set(_estado); }catch(e){ console.warn("Falha ao salvar no Firebase:", e); }
+    try{
+      dbEstadoRef.set({
+        estado: _estado,
+        precos: _precosCustom,
+        esgotados: _esgotadosCustom,
+        categoriasCustom: _categoriasCustom,
+        itensCustom: _itensCustomPorCategoria
+      });
+    }catch(e){ console.warn("Falha ao salvar no Firebase:", e); }
   }
-  aplicarEstado(_estado);
+  aplicarEstado({
+    estado: _estado,
+    precos: _precosCustom,
+    esgotados: _esgotadosCustom,
+    categoriasCustom: _categoriasCustom,
+    itensCustom: _itensCustomPorCategoria
+  });
 }
 
 function aplicarEstado(payload){
   if(!payload) return;
-  _estado = Object.assign(_estado, payload);
+  if(payload.estado) _estado = Object.assign(_estado, payload.estado);
+  if(payload.precos) _precosCustom = payload.precos;
+  if(payload.esgotados) _esgotadosCustom = payload.esgotados;
+  if(payload.categoriasCustom) _categoriasCustom = payload.categoriasCustom;
+  if(payload.itensCustom) _itensCustomPorCategoria = payload.itensCustom;
   persistirEstadoLocal();
+  aplicarCustomizacoes();
   atualizarStatusLoja();
   renderPromo();
   renderTaxaEntregaTextos();
+  renderCatNav();
+  renderMenu(currentSearchVal());
   if(document.getElementById("modal-admin-painel").classList.contains("open")) preencherPainelAdmin();
 }
 
@@ -586,7 +648,7 @@ function tentarLoginAdmin(){
     preencherPainelAdmin();
     openModal("admin-painel");
   } else {
-    toast("Senha incorreta.");
+    showToast("Senha incorreta.");
   }
 }
 
@@ -615,6 +677,146 @@ function preencherPainelAdmin(){
   document.getElementById("adminPromoOn").classList.toggle("selected", _estado.promoAtiva);
   document.getElementById("adminPromoTitulo").value = _estado.promoTitulo || "";
   document.getElementById("adminPromoDesc").value = _estado.promoDesc || "";
+  renderAdminNovoProdCat();
+  renderAdminPrecosList();
+}
+
+// ─────────────────────────────────────────────────────────────
+// PREÇOS / ESGOTADOS / CATEGORIAS E PRODUTOS CRIADOS PELA LOJISTA
+// aplica os preços/esgotados salvos e insere categorias/produtos novos no DATA
+function aplicarCustomizacoes(){
+  // Firebase remove arrays/objetos vazios ao salvar — sempre normaliza de volta
+  if(!_precosCustom) _precosCustom = {};
+  if(!_esgotadosCustom) _esgotadosCustom = [];
+  if(!_categoriasCustom) _categoriasCustom = [];
+  if(!_itensCustomPorCategoria) _itensCustomPorCategoria = {};
+  _categoriasCustom.forEach(c=>{
+    if(!c.items) c.items = [];
+    if(!DATA.find(d=>d.id===c.id)) DATA.push(c);
+  });
+  Object.keys(_itensCustomPorCategoria||{}).forEach(catId=>{
+    const cat = DATA.find(c=>c.id===catId);
+    if(!cat) return;
+    if(!cat.items) cat.items = [];
+    (_itensCustomPorCategoria[catId]||[]).forEach(item=>{
+      if(!cat.items.some(it=>it.id===item.id)) cat.items.push(item);
+    });
+  });
+  DATA.forEach(cat=>{
+    if(!cat.items) cat.items = [];
+    if(cat.batch){
+      (cat.tiers||[]).forEach((t,i)=>{
+        const key = cat.id+"::tier::"+i;
+        if(_precosCustom[key]!==undefined) t.price = _precosCustom[key];
+      });
+      cat.items.forEach(it=>{
+        const key = cat.id+"::flavor::"+it.name;
+        it.esgotado = _esgotadosCustom.includes(key);
+      });
+    } else {
+      cat.items.forEach(it=>{
+        if(!it.id) return;
+        if(it.sizes){
+          it.sizes.forEach(s=>{ if(_precosCustom[s.id]!==undefined) s.price = _precosCustom[s.id]; });
+        } else if(_precosCustom[it.id]!==undefined){
+          it.price = _precosCustom[it.id];
+        }
+        it.esgotado = _esgotadosCustom.includes(it.id);
+      });
+    }
+  });
+  if(!comboState) return;
+  DATA.find(c=>c.id==="combos").items.forEach(it=>{ if(!comboState[it.name]) comboState[it.name] = {counts:{}}; });
+}
+
+// lista plana de tudo que a lojista pode editar (preço e/ou esgotado)
+function getAdminEntries(){
+  const entries = [];
+  DATA.forEach(cat=>{
+    if(cat.batch){
+      cat.tiers.forEach((t,i)=>{
+        entries.push({key:cat.id+"::tier::"+i, label:cat.name+" — "+t.label, price:t.price, esgotavel:false});
+      });
+      cat.items.forEach(it=>{
+        entries.push({key:cat.id+"::flavor::"+it.name, label:cat.name+" — "+it.name, price:null, esgotavel:true, esgotado:!!it.esgotado});
+      });
+    } else {
+      cat.items.forEach(it=>{
+        if(!it.id) return;
+        if(it.sizes){
+          it.sizes.forEach(s=>{
+            entries.push({key:s.id, label:cat.name+" — "+it.name+" ("+s.label+")", price:s.price, esgotavel:false});
+          });
+          entries.push({key:it.id, label:cat.name+" — "+it.name+" (esgotado geral)", price:null, esgotavel:true, esgotado:!!it.esgotado});
+        } else {
+          entries.push({key:it.id, label:cat.name+" — "+it.name, price:it.price, esgotavel:true, esgotado:!!it.esgotado});
+        }
+      });
+    }
+  });
+  return entries;
+}
+
+function renderAdminPrecosList(){
+  const wrap = document.getElementById("adminPrecosList");
+  if(!wrap) return;
+  wrap.innerHTML = getAdminEntries().map(e=>`
+    <div class="admin-price-row">
+      <span class="nm">${e.label}</span>
+      ${e.price!==null ? `<input type="number" step="0.01" min="0" value="${e.price}" onchange="adminSetPreco('${escAttr(e.key)}', this.value)"/>` : ""}
+      ${e.esgotavel ? `<button type="button" class="admin-esg-btn ${e.esgotado?'on':''}" onclick="adminToggleEsgotado('${escAttr(e.key)}')">${e.esgotado?'Esgotado':'Disponível'}</button>` : ""}
+    </div>
+  `).join("");
+}
+
+function adminSetPreco(key, value){
+  const v = parseFloat(value);
+  if(isNaN(v) || v<0) return;
+  _precosCustom[key] = v;
+  salvarTudo();
+}
+
+function adminToggleEsgotado(key){
+  const idx = _esgotadosCustom.indexOf(key);
+  if(idx===-1) _esgotadosCustom.push(key); else _esgotadosCustom.splice(idx,1);
+  salvarTudo();
+}
+
+function renderAdminNovoProdCat(){
+  const sel = document.getElementById("adminNovoProdCat");
+  if(!sel) return;
+  const opts = DATA.filter(c=>!c.batch && c.id!=="combos").map(c=>`<option value="${c.id}">${c.icon} ${c.name}</option>`).join("");
+  sel.innerHTML = opts;
+}
+
+function adminAdicionarCategoria(){
+  const icon = document.getElementById("adminNovaCatIcon").value.trim() || "🍽️";
+  const nome = document.getElementById("adminNovaCatNome").value.trim();
+  if(!nome){ showToast("Digite o nome da categoria."); return; }
+  const id = "cat-"+nome.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/(^-|-$)/g,"")+"-"+Math.random().toString(36).slice(2,6);
+  _categoriasCustom.push({id, name:nome, icon, items:[]});
+  document.getElementById("adminNovaCatIcon").value = "";
+  document.getElementById("adminNovaCatNome").value = "";
+  salvarTudo();
+  showToast("Categoria \""+nome+"\" criada ✓");
+}
+
+function adminAdicionarProduto(){
+  const catId = document.getElementById("adminNovoProdCat").value;
+  const nome = document.getElementById("adminNovoProdNome").value.trim();
+  const desc = document.getElementById("adminNovoProdDesc").value.trim();
+  const preco = parseFloat(document.getElementById("adminNovoProdPreco").value);
+  if(!catId || !nome || isNaN(preco) || preco<0){ showToast("Preencha nome e preço do produto."); return; }
+  const cat = DATA.find(c=>c.id===catId);
+  const idx = (cat?cat.items.length:0) + ((_itensCustomPorCategoria[catId]||[]).length);
+  const id = catId+"-custom-"+idx+"-"+Math.random().toString(36).slice(2,6);
+  if(!_itensCustomPorCategoria[catId]) _itensCustomPorCategoria[catId] = [];
+  _itensCustomPorCategoria[catId].push({id, name:nome, desc, price:preco});
+  document.getElementById("adminNovoProdNome").value = "";
+  document.getElementById("adminNovoProdDesc").value = "";
+  document.getElementById("adminNovoProdPreco").value = "";
+  salvarTudo();
+  showToast("Produto \""+nome+"\" adicionado ✓");
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -679,13 +881,15 @@ const COMBO_POOL = [...DATA.find(c=>c.id==="assados").items, ...DATA.find(c=>c.i
 DATA.forEach(cat=>{
   if(cat.batch) return;
   cat.items.forEach((it,i)=>{
+    it.id = cat.id+"-"+i;
     if(it.sizes){
       it.sizes.forEach((s,j)=>{ s.id = cat.id+"-"+i+"-"+j; });
-    } else {
-      it.id = cat.id+"-"+i;
     }
   });
 });
+// categorias em que dá para a lojista adicionar produtos pelo painel
+// (categorias "monte sua quantidade" e combos têm estrutura própria e não entram aqui)
+const CATEGORIAS_SIMPLES = DATA.filter(c=>!c.batch && c.id!=="combos").map(c=>c.id);
 
 // ─────────────────────────────────────────────────────────────
 // ESTADO
@@ -1003,6 +1207,13 @@ function renderBatchItem(catId, it){
 
 function renderCombosCategory(items){
   return items.map(it=>{
+    const esgotado = !!it.esgotado;
+    if(esgotado){
+      return `<div class="combo-block leaf-esgotado">
+        <div class="combo-block-head"><h3>🎉 ${it.name}</h3><span class="pill esgotado">Esgotado</span></div>
+        ${it.desc?`<div class="category-note">${it.desc}</div>`:""}
+      </div>`;
+    }
     const st = comboState[it.name];
     const selected = comboSelected(it.name);
     const remaining = Math.max(it.units - selected, 0);
@@ -1049,27 +1260,28 @@ function renderComboFlavor(comboName, target, f){
 }
 
 function renderItem(it){
+  const esgotado = !!it.esgotado;
   if(it.sizes){
-    return `<div class="item">
+    return `<div class="item ${esgotado?'leaf-esgotado':''}">
       <div class="item-main">
-        <div class="item-name-row"><span class="item-name">${it.name}</span></div>
+        <div class="item-name-row"><span class="item-name">${it.name}</span>${esgotado?'<span class="pill esgotado">Esgotado</span>':''}</div>
         ${it.desc?`<div class="item-desc">${it.desc}</div>`:""}
       </div>
       <div class="item-side">
         <div class="size-rows">
-          ${it.sizes.map(s=>`<div class="size-row"><span class="lbl">${s.label}</span><span class="price">${money(s.price)}</span><button type="button" class="add-btn" onclick="addToCart('${s.id}','${escAttr(it.name)}','${s.label}',${s.price})">+ Adicionar</button></div>`).join("")}
+          ${it.sizes.map(s=>`<div class="size-row"><span class="lbl">${s.label}</span><span class="price">${money(s.price)}</span><button type="button" class="add-btn" onclick="addToCart('${s.id}','${escAttr(it.name)}','${s.label}',${s.price})" ${esgotado?'disabled':''}>${esgotado?'Esgotado':'+ Adicionar'}</button></div>`).join("")}
         </div>
       </div>
     </div>`;
   }
-  return `<div class="item">
+  return `<div class="item ${esgotado?'leaf-esgotado':''}">
     <div class="item-main">
-      <div class="item-name-row"><span class="item-name">${it.name}</span></div>
+      <div class="item-name-row"><span class="item-name">${it.name}</span>${esgotado?'<span class="pill esgotado">Esgotado</span>':''}</div>
       ${it.desc?`<div class="item-desc">${it.desc}</div>`:""}
     </div>
     <div class="item-side">
       <span class="price">${money(it.price)}</span>
-      <button type="button" class="add-btn" onclick="addToCart('${it.id}','${escAttr(it.name)}','',${it.price})">+ Adicionar</button>
+      <button type="button" class="add-btn" onclick="addToCart('${it.id}','${escAttr(it.name)}','',${it.price})" ${esgotado?'disabled':''}>${esgotado?'Esgotado':'+ Adicionar'}</button>
     </div>
   </div>`;
 }
@@ -1354,6 +1566,7 @@ function atualizarStatusLoja(){
 // ─────────────────────────────────────────────────────────────
 // INIT: carrega estado local, aplica e escuta o Firebase em tempo real
 carregarEstado();
+aplicarCustomizacoes();
 renderPromo();
 if(_fbOk && dbEstadoRef){
   dbEstadoRef.on("value", snap => {
