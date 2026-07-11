@@ -385,6 +385,18 @@
       <label class="field-label">Seu nome</label>
       <input class="field-input" id="chkNome" type="text" placeholder="Como podemos te chamar?" oninput="updateCheckoutBtn()"/>
 
+      <label class="field-label">Para quando é o pedido?</label>
+      <div class="chip-row">
+        <div class="chip selected" id="chipAgora" onclick="setQuandoPedido('agora')">⚡ Para agora</div>
+        <div class="chip" id="chipAgendar" onclick="setQuandoPedido('agendar')">🗓️ Agendar</div>
+      </div>
+      <div id="wrapAgendamento" style="display:none;">
+        <label class="field-label">Data</label>
+        <input class="field-input" id="chkDataAgendada" type="date" oninput="updateCheckoutBtn()"/>
+        <label class="field-label">Horário</label>
+        <input class="field-input" id="chkHoraAgendada" type="time" oninput="updateCheckoutBtn()"/>
+      </div>
+
       <label class="field-label">Retirada ou entrega?</label>
       <div class="chip-row">
         <div class="chip selected" id="chipRetirada" onclick="setTipoEntrega('retirada')">🏃 Retirar no local</div>
@@ -680,6 +692,7 @@ DATA.forEach(cat=>{
 let cart = JSON.parse(localStorage.getItem("gordicesCart")||"[]");
 let activeCat = DATA[0].id;
 let tipoEntrega = "retirada";
+let quandoPedido = "agora";
 let pagamento = null;
 let pendingQtyCat = null;
 let batchState = {};
@@ -1245,6 +1258,14 @@ function pularBebida(){
 
 // ─────────────────────────────────────────────────────────────
 // CHECKOUT
+function setQuandoPedido(tipo){
+  quandoPedido = tipo;
+  document.getElementById("chipAgora").classList.toggle("selected", tipo==="agora");
+  document.getElementById("chipAgendar").classList.toggle("selected", tipo==="agendar");
+  document.getElementById("wrapAgendamento").style.display = tipo==="agendar" ? "block" : "none";
+  updateCheckoutBtn();
+}
+
 function setTipoEntrega(tipo){
   tipoEntrega = tipo;
   document.getElementById("chipRetirada").classList.toggle("selected", tipo==="retirada");
@@ -1267,7 +1288,9 @@ function setPagamento(p, el){
 function updateCheckoutBtn(){
   const nome = document.getElementById("chkNome").value.trim();
   const endereco = document.getElementById("chkEndereco").value.trim();
-  const ok = nome && pagamento && (tipoEntrega==="retirada" || endereco) && !incompleteBatches().length && !incompleteCombos().length && cart.length;
+  const dataAgendada = document.getElementById("chkDataAgendada").value;
+  const horaAgendada = document.getElementById("chkHoraAgendada").value;
+  const ok = nome && pagamento && (tipoEntrega==="retirada" || endereco) && (quandoPedido==="agora" || (dataAgendada && horaAgendada)) && !incompleteBatches().length && !incompleteCombos().length && cart.length;
   document.getElementById("btnEnviarPedido").disabled = !ok;
 }
 
@@ -1277,10 +1300,18 @@ function finalizarPedido(){
   const endereco = document.getElementById("chkEndereco").value.trim();
   const troco = document.getElementById("chkTroco").value.trim();
   const obs = document.getElementById("chkObs").value.trim();
+  const dataAgendada = document.getElementById("chkDataAgendada").value;
+  const horaAgendada = document.getElementById("chkHoraAgendada").value;
   const total = cartTotal() + (tipoEntrega==="entrega"?(Number(_estado.taxaEntrega)||0):0);
 
   let msg = `🧁 *Pedido — Gordices da Lúcia*\n\n`;
   msg += `👤 *Nome:* ${nome}\n`;
+  if(quandoPedido==="agendar" && dataAgendada && horaAgendada){
+    const [ano,mes,dia] = dataAgendada.split("-");
+    msg += `🗓️ *Agendado para:* ${dia}/${mes}/${ano} às ${horaAgendada}\n`;
+  } else {
+    msg += `⚡ *Quando:* Para agora\n`;
+  }
   msg += `📦 *Tipo:* ${tipoEntrega==="entrega" ? "Entrega" : "Retirada no local"}\n`;
   if(tipoEntrega==="entrega") msg += `📍 *Endereço:* ${endereco}\n`;
   msg += `\n🛒 *Itens:*\n`;
